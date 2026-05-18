@@ -9,11 +9,11 @@ if (!globalThis.crypto) {
 }
 
 // ==================== KONFIGURASI ====================
-const vmessUUID = atob('ZjI4MmI4NzgtODcxMS00NWExLThjNjktNTU2NDE3MjEyM2Mx'); // "f282b878-8711-45a1-8c69-5564172123c1"
+const vmessUUID = atob('ZjI4MmI4NzgtODcxMS00NWExLThjNjktNTU2NDE3MjEyM2Mx');
 const PORT = process.env.PORT || 3000;
 const START_TIME = Date.now();
 
-// ==================== REGION & MANUAL PROXY DATA (DARI WORKER) ====================
+// ==================== REGION & MANUAL PROXY DATA ====================
 const REGIONS = {
     "ASIA": ["ID", "SG", "MY", "PH", "TH", "VN", "JP", "KR", "CN", "HK", "TW", "IN"],
     "ASIA2": ["ID", "SG", "MY", "PH", "TH", "VN"],
@@ -37,7 +37,6 @@ const REGIONS = {
     "GLOBAL": []
 };
 
-// Daftar proxy manual sebagai fallback jika proxy list utama kosong
 const MANUAL_PROXY = {
     "SG": ["178.128.80.43:443", "91.192.81.154:2053", "51.79.158.58:8443", "34.143.159.175:443"],
     "ID": ["103.6.207.108:8080"],
@@ -79,10 +78,10 @@ const WS_READY_STATE_CLOSING = 2;
 const DNS_PORT = 53;
 
 const PROTOCOLS = {
-    P1: atob('VHJvamFu'),       // "Trojan"
-    P2: atob('VkxFU1M='),       // "VLESS"
-    P3: atob('U2hhZG93c29ja3M='), // "Shadowsocks"
-    P4: atob('Vk1lc3M='),       // "VMess"
+    P1: atob('VHJvamFu'),
+    P2: atob('VkxFU1M='),
+    P3: atob('U2hhZG93c29ja3M='),
+    P4: atob('Vk1lc3M='),
     OBFS_PATH: atob('L0ZyZWUtVlBOLUNGLUdlby1Qcm9qZWN0Lw=='),
     VMS_PRE: atob('dm1lc3M6Ly8='),
     VLS_PRE: atob('dmxlc3M6Ly8='),
@@ -107,7 +106,7 @@ const COMMAND_TYPES = { TCP: 1, UDP: 2, UDP_ALT: 3 };
 // ==================== CACHE PROXY LIST ====================
 let cachedProxyList = null;
 let cacheTime = 0;
-const CACHE_TTL = 300000; // 5 menit
+const CACHE_TTL = 300000;
 
 async function fetchProxyList() {
     const now = Date.now();
@@ -124,17 +123,19 @@ async function fetchProxyList() {
                     const ip = parts[0].trim();
                     const port = parts[1].trim();
                     const country = parts[2].trim().toUpperCase();
+                    const isp = parts[3]?.trim() || '';
                     const proxyString = ip + ':' + port;
                     if (!proxyMap.has(country)) proxyMap.set(country, []);
-                    proxyMap.get(country).push(proxyString);
+                    proxyMap.get(country).push({ ip, port, country, isp, proxyString });
                 }
             }
         }
-        // Merge manual proxy
         for (const [country, proxies] of Object.entries(MANUAL_PROXY)) {
             if (!proxyMap.has(country)) proxyMap.set(country, []);
             for (const proxy of proxies) {
-                if (!proxyMap.get(country).includes(proxy)) proxyMap.get(country).push(proxy);
+                const [ip, port] = proxy.split(':');
+                const exists = proxyMap.get(country).some(p => p.proxyString === proxy);
+                if (!exists) proxyMap.get(country).push({ ip, port, country, isp: 'Manual', proxyString: proxy });
             }
         }
         cachedProxyList = proxyMap;
@@ -146,47 +147,48 @@ async function fetchProxyList() {
     }
 }
 
-// ==================== ROUTING BY PATH ====================
 async function getProxyFromPath(pathname) {
     if (!pathname || pathname === '/') return null;
     const parts = pathname.substring(1).split('/');
     const command = parts[0].toUpperCase();
     const proxyMap = await fetchProxyList();
 
-    // 1. Cek kode negara langsung (contoh: /ID, /SG)
     if (proxyMap.has(command)) {
         const proxies = proxyMap.get(command);
         if (proxies && proxies.length > 0) {
-            return proxies[Math.floor(Math.random() * proxies.length)];
+            const selected = proxies[Math.floor(Math.random() * proxies.length)];
+            return selected.proxyString;
         }
     }
 
-    // 2. Cek dengan indeks (contoh: /ID2, /SG3)
     const matchIndex = command.match(/^([A-Z]{2})(\d+)$/);
     if (matchIndex && proxyMap.has(matchIndex[1])) {
         const country = matchIndex[1];
         const index = parseInt(matchIndex[2]) - 1;
         const proxies = proxyMap.get(country);
-        if (proxies && proxies[index]) return proxies[index];
+        if (proxies && proxies[index]) return proxies[index].proxyString;
     }
 
-    // 3. /ALL -> semua proxy
     if (command === "ALL") {
         const allProxies = [];
         for (const proxies of proxyMap.values()) allProxies.push(...proxies);
-        if (allProxies.length > 0) return allProxies[Math.floor(Math.random() * allProxies.length)];
+        if (allProxies.length > 0) {
+            const selected = allProxies[Math.floor(Math.random() * allProxies.length)];
+            return selected.proxyString;
+        }
     }
 
-    // 4. /REGION (contoh: /ASIA, /EUROPE, /AMERICA)
     if (REGIONS[command]) {
         const regionProxies = [];
         for (const country of REGIONS[command]) {
             if (proxyMap.has(country)) regionProxies.push(...proxyMap.get(country));
         }
-        if (regionProxies.length > 0) return regionProxies[Math.floor(Math.random() * regionProxies.length)];
+        if (regionProxies.length > 0) {
+            const selected = regionProxies[Math.floor(Math.random() * regionProxies.length)];
+            return selected.proxyString;
+        }
     }
 
-    // 5. /PROXYLIST/ID,SG,JP -> pilih random dari daftar negara
     const proxyListMatch = pathname.match(/^\/PROXYLIST\/([A-Z]{2}(,[A-Z]{2})*)$/i);
     if (proxyListMatch) {
         const countryCodes = proxyListMatch[1].toUpperCase().split(",");
@@ -194,10 +196,12 @@ async function getProxyFromPath(pathname) {
         for (const code of countryCodes) {
             if (proxyMap.has(code)) availableProxies.push(...proxyMap.get(code));
         }
-        if (availableProxies.length > 0) return availableProxies[Math.floor(Math.random() * availableProxies.length)];
+        if (availableProxies.length > 0) {
+            const selected = availableProxies[Math.floor(Math.random() * availableProxies.length)];
+            return selected.proxyString;
+        }
     }
 
-    // 6. /PUTAR atau /PUTARn -> rotasi random dari semua negara
     const putarMatch = pathname.match(/^\/PUTAR(\d+)?$/i);
     if (putarMatch) {
         const countryCount = putarMatch[1] ? parseInt(putarMatch[1], 10) : null;
@@ -208,10 +212,12 @@ async function getProxyFromPath(pathname) {
             : countries;
         const chosen = selectedCountries[Math.floor(Math.random() * selectedCountries.length)];
         const proxies = proxyMap.get(chosen);
-        if (proxies && proxies.length > 0) return proxies[Math.floor(Math.random() * proxies.length)];
+        if (proxies && proxies.length > 0) {
+            const selected = proxies[Math.floor(Math.random() * proxies.length)];
+            return selected.proxyString;
+        }
     }
 
-    // 7. IP:Port langsung (contoh: /1.2.3.4:8080 atau /1.2.3.4=8080)
     const ipPortMatch = pathname.match(/^\/([\d\.]+)[:=](\d+)$/);
     if (ipPortMatch) return ipPortMatch[1] + ':' + ipPortMatch[2];
 
@@ -377,14 +383,7 @@ function connect({ hostname, port }) {
         close() { return new Promise((resolve) => { socket.end(resolve); }); },
         abort() { socket.destroy(); }
     });
-    return {
-        readable,
-        writable,
-        closed: new Promise((resolve) => {
-            socket.on('close', resolve);
-            socket.on('error', resolve);
-        })
-    };
+    return { readable, writable, closed: new Promise((resolve) => { socket.on('close', resolve); socket.on('error', resolve); }) };
 }
 
 // ==================== HALAMAN DASHBOARD HTML ====================
@@ -406,22 +405,37 @@ function getHtml(hostname) {
         body.light { background: linear-gradient(135deg, #f0f9ff 0%, #e0f2fe 100%); color: #0f172a; }
         body.light .glass-deep { background: rgba(255, 255, 255, 0.7); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.3); }
         .glass-deep { background: rgba(15, 23, 42, 0.5); backdrop-filter: blur(12px); border: 1px solid rgba(255, 255, 255, 0.1); }
-        .dropdown-menu { display: none; position: absolute; right: 0; top: 100%; margin-top: 0.5rem; width: 220px; z-index: 50; background: rgba(30, 41, 59, 0.95); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 12px; padding: 8px; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3); }
-        body.light .dropdown-menu { background: rgba(255, 255, 255, 0.95); border: 1px solid rgba(0, 0, 0, 0.05); }
+        .glass-card { background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(8px); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 16px; padding: 20px; }
+        .dropdown-menu { display: none; position: absolute; right: 0; top: 100%; margin-top: 0.5rem; width: 280px; z-index: 50; background: rgba(30, 41, 59, 0.98); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 12px; padding: 12px; box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5); }
+        body.light .dropdown-menu { background: rgba(255, 255, 255, 0.98); border: 1px solid rgba(0, 0, 0, 0.1); }
         .dropdown-menu.show { display: block; animation: fadeIn 0.2s ease-out; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
-        .action-btn { transition: all 0.2s ease; } .action-btn:active { transform: scale(0.95); }
-        .status-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 20px; font-size: 11px; font-weight: bold; }
-        .status-active { background: rgba(16, 185, 129, 0.2); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.3); }
-        .status-inactive { background: rgba(239, 68, 68, 0.2); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.3); }
-        .status-checking { background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.3); }
-        .tooltip { position: relative; cursor: help; }
-        .tooltip:hover::after { content: attr(data-tooltip); position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.9); color: white; padding: 4px 8px; border-radius: 6px; font-size: 10px; white-space: nowrap; z-index: 100; margin-bottom: 5px; }
+        .action-btn { transition: all 0.15s ease; cursor: pointer; }
+        .action-btn:active { transform: scale(0.95); }
+        .status-badge { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: bold; }
+        .status-active { background: rgba(16, 185, 129, 0.2); color: #10b981; border: 1px solid rgba(16, 185, 129, 0.4); }
+        .status-inactive { background: rgba(239, 68, 68, 0.2); color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.4); }
+        .status-checking { background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4); }
+        .info-row { display: flex; justify-content: space-between; align-items: center; padding: 5px 0; font-size: 11px; border-bottom: 1px solid rgba(255,255,255,0.05); }
+        .info-label { color: #94a3b8; } .info-value { color: #e2e8f0; font-weight: 600; }
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.7); backdrop-filter: blur(4px); z-index: 100; justify-content: center; align-items: center; padding: 20px; }
+        .modal-overlay.show { display: flex; }
+        .modal-content { background: rgba(15, 23, 42, 0.98); backdrop-filter: blur(20px); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 20px; padding: 24px; max-width: 500px; width: 100%; max-height: 80vh; overflow-y: auto; animation: modalIn 0.3s ease; }
+        body.light .modal-content { background: rgba(255, 255, 255, 0.98); border: 1px solid rgba(0, 0, 0, 0.1); color: #0f172a; }
+        @keyframes modalIn { from { opacity: 0; transform: scale(0.9) translateY(20px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+        .modal-close { position: sticky; top: 0; float: right; background: rgba(239, 68, 68, 0.2); border: 1px solid rgba(239, 68, 68, 0.4); color: #ef4444; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 14px; transition: all 0.2s; z-index: 10; }
+        .modal-close:hover { background: rgba(239, 68, 68, 0.4); }
+        .info-btn { cursor: pointer; transition: all 0.2s; }
+        .info-btn:hover { color: #60a5fa; transform: scale(1.1); }
     </style>
 </head>
 <body class="min-h-screen py-4 md:py-8 px-3 md:px-6 relative transition-colors duration-300">
     <div class="cloud-blur w-[500px] h-[500px] top-[-150px] left-[-150px]" style="background: radial-gradient(circle, rgba(59,130,246,0.4) 0%, rgba(139,92,246,0.2) 100%);"></div>
     <div class="cloud-blur w-[600px] h-[600px] bottom-[-200px] right-[-200px]" style="background: radial-gradient(circle, rgba(6,182,212,0.3) 0%, rgba(59,130,246,0.15) 100%);"></div>
+
+    <div class="modal-overlay" id="infoModal">
+        <div class="modal-content" id="infoModalContent"></div>
+    </div>
 
     <div class="max-w-7xl mx-auto relative z-10">
         <div class="flex flex-col md:flex-row justify-between items-center mb-8 gap-4">
@@ -432,53 +446,70 @@ function getHtml(hostname) {
                     <span class="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse ml-1"></span>
                 </div>
                 <h1 class="text-3xl md:text-5xl font-black tracking-tight bg-gradient-to-r from-blue-400 via-cyan-400 to-purple-400 bg-clip-text text-transparent">
-                    ${atob('VlBOIENvbmZpZyBNYW5hZ2Vy')}
+                    VPN Config Manager
                 </h1>
+                <p class="text-xs text-slate-500 mt-1">Protocol: VMess | VLESS | Trojan | Shadowsocks</p>
             </div>
             <button id="themeToggle" class="fixed top-4 right-4 z-50 w-10 h-10 rounded-full glass-deep flex items-center justify-center text-lg hover:scale-110 transition-all">
                 <i class="fas fa-moon"></i>
             </button>
         </div>
 
-        <!-- HEALTH STATS CARD -->
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
             <div class="glass-deep rounded-xl p-4 flex items-center gap-3">
                 <div class="p-2 rounded-lg bg-green-500/20"><i class="fas fa-heartbeat text-green-400"></i></div>
-                <div>
-                    <p class="text-xs text-slate-400">STATUS</p>
-                    <p class="font-bold text-sm" id="healthStatus">Checking...</p>
-                </div>
+                <div><p class="text-xs text-slate-400">STATUS</p><p class="font-bold text-sm text-green-400" id="healthStatus">Checking...</p></div>
             </div>
             <div class="glass-deep rounded-xl p-4 flex items-center gap-3">
                 <div class="p-2 rounded-lg bg-blue-500/20"><i class="fas fa-clock text-blue-400"></i></div>
-                <div>
-                    <p class="text-xs text-slate-400">UPTIME</p>
-                    <p class="font-bold text-sm" id="uptimeDisplay">0s</p>
-                </div>
+                <div><p class="text-xs text-slate-400">UPTIME</p><p class="font-bold text-sm" id="uptimeDisplay">0s</p></div>
             </div>
             <div class="glass-deep rounded-xl p-4 flex items-center gap-3">
                 <div class="p-2 rounded-lg bg-purple-500/20"><i class="fas fa-microchip text-purple-400"></i></div>
-                <div>
-                    <p class="text-xs text-slate-400">RAM USED</p>
-                    <p class="font-bold text-sm" id="ramDisplay">0 MB</p>
-                </div>
+                <div><p class="text-xs text-slate-400">RAM USED</p><p class="font-bold text-sm" id="ramDisplay">0 MB</p></div>
             </div>
             <div class="glass-deep rounded-xl p-4 flex items-center gap-3">
                 <div class="p-2 rounded-lg bg-amber-500/20"><i class="fas fa-server text-amber-400"></i></div>
-                <div>
-                    <p class="text-xs text-slate-400">NODE</p>
-                    <p class="font-bold text-sm" id="nodeDisplay">-</p>
-                </div>
+                <div><p class="text-xs text-slate-400">NODE</p><p class="font-bold text-sm" id="nodeDisplay">-</p></div>
             </div>
+        </div>
+
+        <div class="glass-deep rounded-2xl p-4 md:p-6 mb-6">
+            <div class="flex items-center gap-2 mb-3">
+                <i class="fas fa-satellite-dish text-cyan-400"></i>
+                <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Current Routing Target</h2>
+            </div>
+            <div class="flex flex-wrap gap-4 items-center">
+                <div class="bg-white/5 rounded-lg px-4 py-2 flex items-center gap-2">
+                    <span class="text-xs text-slate-400">PATH:</span>
+                    <span class="text-sm font-mono text-cyan-400 font-bold" id="currentPath">/</span>
+                </div>
+                <div class="bg-white/5 rounded-lg px-4 py-2 flex items-center gap-2">
+                    <span class="text-xs text-slate-400">PROXY:</span>
+                    <span class="text-sm font-mono text-emerald-400 font-bold" id="currentProxy">-</span>
+                </div>
+                <button onclick="copyCurrentProxy()" class="bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/30 text-blue-400 px-3 py-1.5 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5">
+                    <i class="fas fa-copy"></i> COPY PROXY
+                </button>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-3 flex items-center gap-1">
+                <i class="fas fa-info-circle"></i> 
+                Endpoint otomatis merujuk ke proxy dari path URL. Klik <i class="fas fa-info-circle text-blue-400"></i> untuk detail lengkap.
+            </p>
         </div>
 
         <div class="glass-deep rounded-2xl overflow-hidden shadow-2xl">
             <div class="p-4 md:p-6 border-b" style="border-color: rgba(255,255,255,0.1);">
-                <div class="relative group">
-                    <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                        <i class="fas fa-search text-slate-500 group-focus-within:text-blue-400 transition-colors"></i>
+                <div class="flex flex-col md:flex-row gap-3">
+                    <div class="relative group flex-1">
+                        <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
+                            <i class="fas fa-search text-slate-500 group-focus-within:text-blue-400 transition-colors"></i>
+                        </div>
+                        <input type="text" id="searchInput" placeholder="Search country or ISP..." class="w-full bg-white/10 backdrop-blur-sm border rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:ring-2 transition-all">
                     </div>
-                    <input type="text" id="searchInput" placeholder="Search country or ISP..." class="w-full bg-white/10 backdrop-blur-sm border rounded-xl py-3 pl-12 pr-4 focus:outline-none focus:ring-2 transition-all">
+                    <button onclick="fetchProxies()" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap">
+                        <i class="fas fa-sync-alt"></i> REFRESH
+                    </button>
                 </div>
             </div>
             <div class="overflow-x-auto p-2 md:p-4">
@@ -486,8 +517,9 @@ function getHtml(hostname) {
                     <thead>
                         <tr class="border-b" style="border-color: rgba(255,255,255,0.05);">
                             <th class="py-4 px-4 text-left text-xs font-semibold uppercase tracking-wider text-slate-400">Location</th>
-                            <th class="py-4 px-4 text-left text-xs font-semibold uppercase tracking-wider text-slate-400">Provider</th>
+                            <th class="py-4 px-4 text-left text-xs font-semibold uppercase tracking-wider text-slate-400 hidden md:table-cell">Provider</th>
                             <th class="py-4 px-4 text-center text-xs font-semibold uppercase tracking-wider text-slate-400">Status</th>
+                            <th class="py-4 px-4 text-center text-xs font-semibold uppercase tracking-wider text-slate-400">Info</th>
                             <th class="py-4 px-4 text-right text-xs font-semibold uppercase tracking-wider text-slate-400">Action</th>
                         </tr>
                     </thead>
@@ -496,7 +528,7 @@ function getHtml(hostname) {
             </div>
             <div id="loading" class="py-24 text-center flex flex-col items-center gap-4">
                 <div class="animate-spin rounded-full h-10 w-10 border-t-2 border-b-2 border-blue-500"></div>
-                <p class="text-slate-400 text-sm">${atob('RmV0Y2hpbmcgcHJveHkgbGlzdC4uLg==')}</p>
+                <p class="text-slate-400 text-sm">Fetching proxy list...</p>
             </div>
             <div class="p-4 md:p-6 border-t flex flex-col md:flex-row justify-between items-center gap-4" style="border-color: rgba(255,255,255,0.1);">
                 <div id="paginationInfo" class="text-slate-400 text-xs font-mono"></div>
@@ -517,6 +549,34 @@ function getHtml(hostname) {
         if (localStorage.getItem('theme') === 'light') {
             bodyElement.classList.add('light');
             themeToggleBtn.innerHTML = '<i class="fas fa-sun"></i>';
+        }
+
+        const currentPath = window.location.pathname;
+        document.getElementById('currentPath').innerText = currentPath || '/';
+        
+        async function fetchCurrentProxy() {
+            try {
+                const resp = await fetch('/api/current-proxy?path=' + encodeURIComponent(currentPath));
+                const data = await resp.json();
+                document.getElementById('currentProxy').innerText = data.proxy || 'No proxy routed';
+            } catch(e) {
+                document.getElementById('currentProxy').innerText = 'Error fetching';
+            }
+        }
+        fetchCurrentProxy();
+
+        function copyCurrentProxy() {
+            const proxy = document.getElementById('currentProxy').innerText;
+            if (proxy && proxy !== '-' && proxy !== 'No proxy routed' && proxy !== 'Error fetching') {
+                navigator.clipboard.writeText(proxy).then(() => {
+                    const btn = event.target.closest('button');
+                    if (btn) {
+                        const orig = btn.innerHTML;
+                        btn.innerHTML = '<i class="fas fa-check"></i> COPIED';
+                        setTimeout(() => { btn.innerHTML = orig; }, 1500);
+                    }
+                });
+            }
         }
 
         async function fetchHealth() {
@@ -570,30 +630,46 @@ function getHtml(hostname) {
             try {
                 const response = await fetch(CHECK_API_URL + '?ip=' + ip + ':' + port);
                 const data = await response.json();
-                const result = { status: data.status || 'UNKNOWN', delay: data.delay || 'N/A', speed: data.speed_est || 'N/A', isp: data.isp || '', country: data.country || '', asn: data.asn || '', colo: data.colo || '' };
+                const result = {
+                    status: data.status || 'UNKNOWN',
+                    delay: data.delay || 'N/A',
+                    speed: data.speed_est || data.speed || 'N/A',
+                    isp: data.isp || data.asOrganization || '',
+                    country: data.country || '',
+                    asn: data.asn || '',
+                    colo: data.colo?.iata || data.colo || '',
+                    proxyip: data.ip || data.proxyip || '',
+                    hostname: data.hostname || '',
+                    org: data.asOrganization || data.org || ''
+                };
                 statusCache.set(cacheKey, result);
                 return result;
             } catch (error) {
-                const errorResult = { status: 'ERROR', delay: 'N/A', speed: 'N/A' };
+                const errorResult = { status: 'ERROR', delay: 'N/A', speed: 'N/A', isp: '', country: '', asn: '', colo: '', proxyip: '', hostname: '', org: '' };
                 statusCache.set(cacheKey, errorResult);
                 return errorResult;
             }
         }
 
         async function fetchProxies() {
+            document.getElementById('loading').classList.remove('hidden');
+            document.getElementById('proxyTableBody').innerHTML = '';
             try {
                 const response = await fetch(proxyListUrl);
                 const text = await response.text();
                 const lines = text.trim().split('\\n');
                 allProxies = lines.map(line => {
                     const [ip, port, country, isp] = line.split(',');
-                    return { ip, port, country: getCountryFullName(country), isp, countryCode: country, status: null, delay: null, speed: null };
+                    return { ip, port, country: getCountryFullName(country), isp, countryCode: country, status: null, delay: null, speed: null, checkInfo: null };
                 }).filter(p => p.ip && p.port);
                 filteredProxies = [...allProxies];
                 renderTable();
                 document.getElementById('loading').classList.add('hidden');
                 checkAllProxyStatuses();
-            } catch (error) { console.error('Error:', error); }
+            } catch (error) {
+                console.error('Error:', error);
+                document.getElementById('loading').innerHTML = '<p class="text-red-400">Failed to fetch proxy list</p>';
+            }
         }
         
         async function checkAllProxyStatuses() {
@@ -603,7 +679,10 @@ function getHtml(hostname) {
                 await Promise.all(batch.map(async (proxy, idx) => {
                     const globalIdx = i + idx;
                     const statusData = await checkProxyStatus(proxy.ip, proxy.port);
-                    proxy.status = statusData.status; proxy.delay = statusData.delay; proxy.speed = statusData.speed; proxy.checkInfo = statusData;
+                    proxy.status = statusData.status; 
+                    proxy.delay = statusData.delay; 
+                    proxy.speed = statusData.speed; 
+                    proxy.checkInfo = statusData;
                     updateProxyRowInTable(globalIdx, proxy);
                 }));
             }
@@ -624,43 +703,103 @@ function getHtml(hostname) {
         }
 
         function generateVmess(proxy) {
-            const path = OBFS_PATH + proxy.ip + "=" + proxy.port;
+            const path = '/' + proxy.ip + '=' + proxy.port;
             const vmessObj = { v: "2", ps: VMS_LBL + " " + proxy.country + " - " + proxy.isp, add: host, port: 443, id: uuid, aid: "0", scy: "zero", net: "ws", type: "none", host: host, path: path, tls: "tls", sni: host };
             return VMS_PRE + btoa(JSON.stringify(vmessObj));
         }
         function generateVless(proxy) {
-            const path = encodeURIComponent(OBFS_PATH + proxy.ip + "=" + proxy.port);
+            const path = encodeURIComponent('/' + proxy.ip + '=' + proxy.port);
             return VLS_PRE + uuid + "@" + host + ":443?encryption=none&security=tls&type=ws&host=" + host + "&path=" + path + "&sni=" + host + "#" + encodeURIComponent(VLS_LBL + " " + proxy.country);
         }
         function generateTrojan(proxy) {
-            const path = encodeURIComponent(OBFS_PATH + proxy.ip + "=" + proxy.port);
+            const path = encodeURIComponent('/' + proxy.ip + '=' + proxy.port);
             return TRJ_PRE + uuid + "@" + host + ":443?security=tls&type=ws&host=" + host + "&path=" + path + "&sni=" + host + "#" + encodeURIComponent(TRJ_LBL + " " + proxy.country);
         }
         function generateShadowsocks(proxy) {
             const method = "none", password = uuid;
             const encodedAuth = btoa(method + ':' + password);
-            const path = encodeURIComponent(OBFS_PATH + proxy.ip + "=" + proxy.port);
+            const path = encodeURIComponent('/' + proxy.ip + '=' + proxy.port);
             return 'ss://' + encodedAuth + '@' + host + ':443?path=' + path + '&security=tls&host=' + host + '&type=ws&sni=' + host + '#' + encodeURIComponent(SS_LBL + " " + proxy.country);
         }
 
         function toggleDropdown(id) {
+            const dropdown = document.getElementById('drop-' + id);
             document.querySelectorAll('.dropdown-menu').forEach(el => { if(el.id !== 'drop-' + id) el.classList.remove('show'); });
-            document.getElementById('drop-' + id).classList.toggle('show');
+            dropdown.classList.toggle('show');
         }
-        window.onclick = function(event) { if (!event.target.closest('.dropdown-container')) { document.querySelectorAll('.dropdown-menu').forEach(el => el.classList.remove('show')); } }
+
+        function openInfoModal(proxy) {
+            const modal = document.getElementById('infoModal');
+            const content = document.getElementById('infoModalContent');
+            const info = proxy.checkInfo || {};
+            
+            content.innerHTML = 
+                '<span class="modal-close" onclick="closeInfoModal()">&times;</span>' +
+                '<div class="flex items-center gap-2 mb-4">' +
+                    '<span class="text-2xl">' + getFlagEmoji(proxy.countryCode) + '</span>' +
+                    '<div>' +
+                        '<h3 class="font-bold text-lg text-white">' + proxy.country + '</h3>' +
+                        '<p class="text-xs font-mono text-slate-400">' + proxy.ip + ':' + proxy.port + '</p>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="space-y-2">' +
+                    '<div class="info-row"><span class="info-label">Status</span><span class="info-value ' + (info.status === 'ACTIVE' ? 'text-green-400' : 'text-red-400') + '">' + (info.status || 'Unknown') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">Delay</span><span class="info-value font-mono">' + (info.delay || 'N/A') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">Speed</span><span class="info-value font-mono">' + (info.speed || 'N/A') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">ISP / Org</span><span class="info-value">' + (info.isp || info.org || '-') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">Country (Check)</span><span class="info-value">' + (info.country || '-') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">ASN</span><span class="info-value font-mono">' + (info.asn || '-') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">Colo (IATA)</span><span class="info-value">' + (info.colo || '-') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">Proxy IP</span><span class="info-value font-mono text-cyan-400">' + (info.proxyip || '-') + '</span></div>' +
+                    '<div class="info-row"><span class="info-label">Hostname</span><span class="info-value font-mono">' + (info.hostname || '-') + '</span></div>' +
+                    '<div class="info-row" style="border-bottom:none"><span class="info-label">ISP (List)</span><span class="info-value">' + (proxy.isp || '-') + '</span></div>' +
+                '</div>' +
+                '<div class="mt-4 pt-3 border-t border-white/10 flex gap-2">' +
+                    '<button onclick="copyToClipboardModal(\\'' + proxy.ip + ':' + proxy.port + '\\')" class="flex-1 bg-blue-600/20 hover:bg-blue-600/40 border border-blue-500/30 text-blue-400 px-3 py-2 rounded-lg text-xs font-bold transition-all flex items-center justify-center gap-1.5">' +
+                        '<i class="fas fa-copy"></i> Copy IP:Port</button>' +
+                '</div>';
+            
+            modal.classList.add('show');
+        }
+        
+        function closeInfoModal() {
+            document.getElementById('infoModal').classList.remove('show');
+        }
+        
+        function copyToClipboardModal(text) {
+            navigator.clipboard.writeText(text).then(() => {
+                const btns = document.querySelectorAll('#infoModalContent button');
+                btns.forEach(btn => {
+                    const orig = btn.innerHTML;
+                    btn.innerHTML = '<i class="fas fa-check"></i> Copied!';
+                    setTimeout(() => { btn.innerHTML = orig; }, 1500);
+                });
+            });
+        }
+        
+        document.addEventListener('click', function(e) {
+            if (e.target.id === 'infoModal') closeInfoModal();
+        });
+
+        window.onclick = function(event) {
+            if (!event.target.closest('.dropdown-container') && !event.target.closest('.info-btn')) {
+                document.querySelectorAll('.dropdown-menu').forEach(el => el.classList.remove('show'));
+            }
+        }
+
         function copyToClipboard(text, btn) {
             navigator.clipboard.writeText(text).then(() => {
                 const original = btn.innerHTML;
-                btn.innerHTML = '<i class="fas fa-check"></i> Copied';
+                btn.innerHTML = '<i class="fas fa-check"></i> Copied!';
                 setTimeout(() => { btn.innerHTML = original; }, 1500);
             });
         }
+        
         function getStatusHtml(proxy) {
             if (!proxy.status) return '<div class="status-badge status-checking"><i class="fas fa-spinner fa-pulse"></i><span>Checking...</span></div>';
             const isActive = proxy.status === 'ACTIVE';
-            const tooltipText = 'Delay: ' + proxy.delay + ' | Speed: ' + proxy.speed;
-            if (isActive) return '<div class="status-badge status-active tooltip" data-tooltip="' + tooltipText + '"><i class="fas fa-check-circle animate-pulse text-green-500"></i><span class="animate-pulse text-green-500 font-semibold">ACTIVE</span></div>';
-            else if (proxy.status === 'ERROR') return '<div class="status-badge status-inactive tooltip" data-tooltip="Connection failed"><i class="fas fa-exclamation-triangle"></i><span>ERROR</span></div>';
+            if (isActive) return '<div class="status-badge status-active"><i class="fas fa-check-circle"></i><span>ACTIVE</span></div>';
+            else if (proxy.status === 'ERROR') return '<div class="status-badge status-inactive"><i class="fas fa-exclamation-triangle"></i><span>ERROR</span></div>';
             else return '<div class="status-badge status-inactive"><i class="fas fa-times-circle"></i><span>INACTIVE</span></div>';
         }
 
@@ -669,28 +808,63 @@ function getHtml(hostname) {
             const paged = filteredProxies.slice(start, start + itemsPerPage);
             const tbody = document.getElementById('proxyTableBody');
             tbody.innerHTML = '';
+
             paged.forEach((proxy, idx) => {
                 const id = start + idx;
                 const vmess = generateVmess(proxy), vless = generateVless(proxy), trojan = generateTrojan(proxy), shadowsocks = generateShadowsocks(proxy);
+                const checkInfo = proxy.checkInfo || {};
+                const proxyIndex = filteredProxies.indexOf(proxy);
+
                 tbody.innerHTML += '<tr class="border-b border-white/5 hover:bg-white/5 transition-all">' +
-                    '<td class="py-4 px-4"><div class="flex items-center gap-3"><span class="text-2xl">' + getFlagEmoji(proxy.countryCode) + '</span><div><div class="font-bold text-sm md:text-base">' + proxy.country + '</div><div class="text-[11px] text-slate-400 font-mono">' + proxy.ip + ':' + proxy.port + '</div></div></div></td>' +
-                    '<td class="py-4 px-4"><div class="text-sm">' + (proxy.isp || '-') + '</div></td>' +
-                    '<td class="py-4 px-4 text-center status-cell">' + getStatusHtml(proxy) + '</td>' +
-                    '<td class="py-4 px-4 text-right relative dropdown-container">' +
-                    '<button onclick="toggleDropdown(\\'' + id + '\\')" class="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-2"><i class="fas fa-cog"></i> Config <i class="fas fa-chevron-down text-[10px]"></i></button>' +
-                    '<div id="drop-' + id + '" class="dropdown-menu"><div class="grid grid-cols-2 gap-2">' +
-                    '<button onclick="copyToClipboard(\\'' + vless + '\\', this)" class="bg-indigo-600 hover:bg-indigo-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1"><i class="fas fa-link"></i> VLESS</button>' +
-                    '<button onclick="copyToClipboard(\\'' + trojan + '\\', this)" class="bg-purple-600 hover:bg-purple-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1"><i class="fas fa-shield-halved"></i> TROJAN</button>' +
-                    '<button onclick="copyToClipboard(\\'' + shadowsocks + '\\', this)" class="bg-cyan-600 hover:bg-cyan-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1"><i class="fas fa-lock"></i> SS GatchaNG</button>' +
-                    '<button onclick="copyToClipboard(\\'' + vmess + '\\', this)" class="bg-emerald-600 hover:bg-emerald-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1"><i class="fas fa-bolt"></i> VMESS</button>' +
-                    '</div></div></td></tr>';
+                    '<td class="py-3 px-4">' +
+                        '<div class="flex items-center gap-3">' +
+                            '<span class="text-xl md:text-2xl">' + getFlagEmoji(proxy.countryCode) + '</span>' +
+                            '<div>' +
+                                '<div class="font-bold text-sm md:text-base">' + proxy.country + '</div>' +
+                                '<div class="text-[11px] text-slate-400 font-mono">' + proxy.ip + ':' + proxy.port + '</div>' +
+                                (checkInfo.proxyip ? '<div class="text-[10px] text-cyan-400 font-mono">\u2192 ' + checkInfo.proxyip + '</div>' : '') +
+                            '</div>' +
+                        '</div>' +
+                    '</td>' +
+                    '<td class="py-3 px-4 hidden md:table-cell">' +
+                        '<div class="text-sm">' + (proxy.isp || '-') + '</div>' +
+                        (checkInfo.colo ? '<div class="text-[10px] text-slate-400">Colo: ' + checkInfo.colo + '</div>' : '') +
+                    '</td>' +
+                    '<td class="py-3 px-4 text-center status-cell">' + getStatusHtml(proxy) + '</td>' +
+                    '<td class="py-3 px-4 text-center">' +
+                        '<button onclick="openInfoModal(filteredProxies[' + (start + idx) + '])" class="info-btn text-slate-400 hover:text-blue-400 transition p-2" title="View Full Info">' +
+                            '<i class="fas fa-info-circle text-lg"></i>' +
+                        '</button>' +
+                    '</td>' +
+                    '<td class="py-3 px-4 text-right relative dropdown-container">' +
+                        '<button onclick="toggleDropdown(\\'' + id + '\\')" class="bg-blue-600 hover:bg-blue-700 text-white px-3 py-2 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5">' +
+                            '<i class="fas fa-cog"></i> Config <i class="fas fa-chevron-down text-[10px]"></i>' +
+                        '</button>' +
+                        '<div id="drop-' + id + '" class="dropdown-menu">' +
+                            '<div class="grid grid-cols-2 gap-2 mb-2">' +
+                                '<button onclick="copyToClipboard(\\'' + vless + '\\', this)" class="bg-indigo-600 hover:bg-indigo-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1 action-btn">' +
+                                    '<i class="fas fa-link"></i> VLESS</button>' +
+                                '<button onclick="copyToClipboard(\\'' + trojan + '\\', this)" class="bg-purple-600 hover:bg-purple-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1 action-btn">' +
+                                    '<i class="fas fa-shield-halved"></i> TROJAN</button>' +
+                                '<button onclick="copyToClipboard(\\'' + shadowsocks + '\\', this)" class="bg-cyan-600 hover:bg-cyan-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1 action-btn">' +
+                                    '<i class="fas fa-lock"></i> SS</button>' +
+                                '<button onclick="copyToClipboard(\\'' + vmess + '\\', this)" class="bg-emerald-600 hover:bg-emerald-700 p-2 rounded-md text-[10px] font-bold text-white flex flex-col items-center gap-1 action-btn">' +
+                                    '<i class="fas fa-bolt"></i> VMESS</button>' +
+                            '</div>' +
+                            '<div class="border-t border-white/10 pt-2">' +
+                                '<button onclick="copyToClipboard(\\'' + proxy.ip + ':' + proxy.port + '\\', this)" class="w-full bg-white/5 hover:bg-white/10 p-2 rounded-md text-[10px] font-bold text-slate-300 flex items-center justify-center gap-1.5 action-btn">' +
+                                    '<i class="fas fa-copy"></i> Copy IP:Port</button>' +
+                            '</div>' +
+                        '</div>' +
+                    '</td>' +
+                '</tr>';
             });
             updatePagination();
         }
 
         function updatePagination() {
             const totalPages = Math.ceil(filteredProxies.length / itemsPerPage);
-            document.getElementById('paginationInfo').innerText = 'Page ' + currentPage + ' of ' + totalPages;
+            document.getElementById('paginationInfo').innerText = 'Page ' + currentPage + ' of ' + totalPages + ' (' + filteredProxies.length + ' proxies)';
             const controls = document.getElementById('paginationControls');
             controls.innerHTML = '';
             const btnClass = "px-3 py-1 rounded-lg bg-white/5 border border-white/10 text-xs hover:bg-white/10 disabled:opacity-30";
@@ -700,7 +874,7 @@ function getHtml(hostname) {
         }
 
         function getFlagEmoji(countryCode) {
-            if (!countryCode || countryCode.length !== 2) return '🌐';
+            if (!countryCode || countryCode.length !== 2) return '\uD83C\uDF10';
             const codePoints = countryCode.toUpperCase().split('').map(char => 127397 + char.charCodeAt());
             return String.fromCodePoint(...codePoints);
         }
@@ -715,6 +889,17 @@ function getHtml(hostname) {
     </script>
 </body>
 </html>`;
+}
+
+// ==================== API ENDPOINT ====================
+async function apiCurrentProxy(req, res, parsedUrl) {
+    const path = parsedUrl.searchParams.get('path') || '/';
+    const proxy = await getProxyFromPath(path);
+    res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*'
+    });
+    res.end(JSON.stringify({ path, proxy: proxy || null }));
 }
 
 // ==================== HANDLER WEBSOCKET ====================
@@ -772,8 +957,6 @@ async function websocketHandler(ws, req, pxip) {
     })).catch((err) => log("pipeTo error", err));
 }
 
-// Semua fungsi protocol handler (detectProtocol, isVMess, parseP4Header, parseP3Header, parseP2Header, parseP1Header)
-// ... (sama persis dengan yang ada di kode pertama, tidak dipersingkat)
 async function detectProtocol(buffer) {
     if (await isVMess(buffer)) return PROTOCOLS.P4;
     if (buffer.byteLength >= DETECTION_PATTERNS.BUFFER_MIN_SIZE) {
@@ -1021,6 +1204,11 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
+    if (url.pathname === '/api/current-proxy') {
+        await apiCurrentProxy(req, res, url);
+        return;
+    }
+
     if (url.pathname === '/' && req.headers['upgrade'] !== 'websocket') {
         res.writeHead(200, { 'Content-Type': 'text/html;charset=UTF-8' });
         res.end(getHtml(req.headers.host));
@@ -1047,13 +1235,11 @@ wss.on('connection', async (ws, req) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     let pxip = '';
 
-    // Cek apakah ada proxy dari path routing baru (REGION, /ALL, /ID, /SG, dll)
     const proxyFromPath = await getProxyFromPath(url.pathname);
     if (proxyFromPath) {
         pxip = proxyFromPath;
         console.log(`Routed via path ${url.pathname} -> ${pxip}`);
     } else {
-        // Fallback ke format lama (OBFS_PATH + ip=port)
         const pathPattern = new RegExp('^' + PROTOCOLS.OBFS_PATH + '(.+[:=-]\\d+)$', 'i');
         const match = url.pathname.match(pathPattern);
         if (match) {
